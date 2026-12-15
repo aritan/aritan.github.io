@@ -2122,8 +2122,15 @@ dialog::backdrop,
   }
 }
 @media (max-width: 680px) {
-  #results {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 卡面可利用两侧内边距，搜索和列表仍与导航对齐。 */
+  .shell {
+    padding-inline: 0;
+  }
+  .browser {
+    padding-inline: var(--gutter);
+  }
+  #results.grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   :root {
     --gutter: 14px;
@@ -3173,12 +3180,35 @@ dialog::backdrop,
 }
 @media (max-width: 680px) {
   #results.grid {
-    gap: 10px 4px;
-  }
-}
-@media (max-width: 420px) {
-  #results.grid {
     gap: 7px 0;
+    margin-inline: calc(5px - var(--gutter));
+  }
+  /* 小卡把收藏操作移到预览内，评分移回右上角，围绕底板中心放大。 */
+  .table-card .game-face .face-score {
+    transform: translate(412px, 72px) scale(1.55) translate(-404px, -126px);
+  }
+  .table-card .game-face .face-title {
+    font-size: var(--compact-size);
+    transform: translateY(4px);
+    stroke-width: 6px;
+  }
+  .table-card > .fav {
+    display: none;
+  }
+  .table-card:has(> .fav[aria-pressed='true']) .art::before {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    right: 6%;
+    top: 19%;
+    width: 12%;
+    aspect-ratio: 3/4;
+    background: #ffd17a;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+  }
+  .table-card .outside {
+    padding: 1px 4px;
+    font-size: 10px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -3271,6 +3301,33 @@ dialog::backdrop,
   width: 22px;
   height: 22px;
 }
+.quick-fav {
+  display: none;
+}
+@media (max-width: 680px) {
+  .tap-open .card-facts .line {
+    padding-right: 74px;
+  }
+  .tap-open .quick-fav {
+    display: block;
+    position: absolute;
+    top: 4px;
+    right: 47px;
+  }
+  .tap-open .quick-fav .fav {
+    position: static;
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+    border: none;
+    background: none;
+    backdrop-filter: none;
+  }
+  .tap-open .quick-fav .fav svg {
+    width: 20px;
+    height: 20px;
+  }
+}
 .tap-open .card-facts .raceTags {
   margin-top: 6px;
 }
@@ -3332,6 +3389,10 @@ dialog::backdrop,
   .tap-open .card-facts .close-preview {
     top: 1px;
     right: 0;
+  }
+  .tap-open .quick-fav {
+    top: 1px;
+    right: 44px;
   }
   .tap-open .card-facts .copy {
     font-size: 15px;
@@ -5923,7 +5984,9 @@ function faceText(text, { x = 264, y = 489, width = 304, height = 139, max = 30,
 function gameLabel(name, foil, spell = false) {
   const banner = spell ? 'spellBanner' : 'banner',
     path = spell ? 'spellArc' : 'cardArc';
-  const fs = Math.min(32.5, (spell ? 282 : 296) / Math.max(1, emWidth(name, 750)));
+  const width = Math.max(1, emWidth(name, 750));
+  const fs = Math.min(32.5, (spell ? 282 : 296) / width);
+  const compactSize = Math.min(spell ? 41 : 45, (spell ? 296 : 310) / width);
   const fill = foil ? 'ribbonBlack' : spell ? 'scrollGold' : 'ribbonFace';
   return (
     faceUse(
@@ -5934,7 +5997,9 @@ function gameLabel(name, foil, spell = false) {
     (spell
       ? '<path d="M88 347Q250 293 432 345" stroke="#ffe5aa" stroke-width="3" fill="none" opacity=".76"/>'
       : '<path d="M94 338 Q137 354 239 330 Q365 307 437 340" stroke="#ffe0a0" stroke-width="3" fill="none" opacity=".8"/>') +
-    '<text class="engrave" font-size="' +
+    '<text class="engrave face-title" style="--compact-size:' +
+    compactSize.toFixed(1) +
+    'px" font-size="' +
     fs.toFixed(1) +
     '"><textPath href="#' +
     path +
@@ -6356,7 +6421,8 @@ function tapPreview(card) {
     .querySelector('.line')
     .insertAdjacentHTML(
       'beforeend',
-      '<button class="icon touch-action close-preview" data-act="dismiss-preview" aria-label="收起预览">' +
+      '<span class="quick-fav touch-action">' + mark(c) + '</span>' +
+        '<button class="icon touch-action close-preview" data-act="dismiss-preview" aria-label="收起预览">' +
         icon('x') +
         '</button>',
     );
@@ -7197,7 +7263,7 @@ function render(keepSize = false) {
       (emptyFav ? '还没有收藏卡牌' : '没有符合条件的卡牌') +
       '</h2><p>' +
       (emptyFav
-        ? '点击卡片右上角的书签，就能在这里快速找到它。'
+        ? '点卡牌详情右上角的书签收藏。手机上也可以轻点卡面，在预览里收藏。'
         : '试试减少筛选条件，或在筛选底部包含非当前卡池。') +
       '</p><button class="btn" ' +
       (emptyFav ? 'data-page="library"' : 'data-act="clear"') +
@@ -7583,7 +7649,7 @@ function help() {
   show(
     '<div class="popTop"><h2 id="dialogTitle">使用说明与数据来源</h2>' +
       closeBtn() +
-      '</div><div class="descHelp"><h3>单人图鉴 · S15 扭曲帝国</h3><p>卡池版本 37.2.2，数据快照为 2026 年 12 月 15 日。收录 728 条记录，默认显示 648 条。筛选底部可展开其余轮换、禁用与待核记录。实际对局还取决于出场种族与服务器热修。</p><p>卡面左上角是酒馆等级，右上角的数字是评分。未评分显示“—”。网格里将鼠标移到卡面上，或按 Tab 键聚焦，即可查看放大的效果和星级。触屏轻点卡面预览，点另一张卡切换。点原卡、空白处或滚动页面即可收起。点“查看详情”可切换金色和打分。切换列表可以直接查看全部评分。</p><p>按 / 搜索，支持中英文、效果和多词组合。组间同时满足，同组选项默认命中任意一个。多选效果或关键词后可要求全部满足。点击导出，可将全部筛选结果保存为 CSV 文件。打开详情用 ← → 切牌，Esc 关闭。</p><p>关键词的“获取”指自己获得，“赋予”包括通过指定法术、召唤物和磁力给予目标。随机效果按可能出现的关键词检索。联动包含触发、保留和移除等情况。多选关键词时按标签匹配，抉择或随机效果未必会一次给齐。时空牌的 3、5 是卡牌数据等级，分别对应第 6、9 回合。</p><h3>回合排行</h3><p>比较同回合打出组和对照组的平均最终名次，差值越小越靠前。点击卡牌查看逐回合数据。分段与样本筛选只影响回合排行，不会改动已有评分。</p><h3>参考星级 · 638 条</h3>' +
+      '</div><div class="descHelp"><h3>单人图鉴 · S15 扭曲帝国</h3><p>卡池版本 37.2.2，数据快照为 2026 年 12 月 15 日。收录 728 条记录，默认显示 648 条。筛选底部可展开其余轮换、禁用与待核记录。实际对局还取决于出场种族与服务器热修。</p><p>卡面左上角是酒馆等级，右上角的数字是评分。未评分显示“—”。网格里将鼠标移到卡面上，或按 Tab 键聚焦，即可查看放大的效果和星级。手机竖屏每排显示 4 张。轻点卡面预览，点预览里的书签收藏，点另一张卡切换。点原卡、空白处或滚动页面即可收起。点“查看详情”可切换金色和打分。切换列表可以直接查看全部评分。</p><p>按 / 搜索，支持中英文、效果和多词组合。组间同时满足，同组选项默认命中任意一个。多选效果或关键词后可要求全部满足。点击导出，可将全部筛选结果保存为 CSV 文件。打开详情用 ← → 切牌，Esc 关闭。</p><p>关键词的“获取”指自己获得，“赋予”包括通过指定法术、召唤物和磁力给予目标。随机效果按可能出现的关键词检索。联动包含触发、保留和移除等情况。多选关键词时按标签匹配，抉择或随机效果未必会一次给齐。时空牌的 3、5 是卡牌数据等级，分别对应第 6、9 回合。</p><h3>回合排行</h3><p>比较同回合打出组和对照组的平均最终名次，差值越小越靠前。点击卡牌查看逐回合数据。分段与样本筛选只影响回合排行，不会改动已有评分。</p><h3>参考星级 · 638 条</h3>' +
       formula() +
       '<p>原始数据来自 ' +
       ['minions', 'spells', 'timewarped', 'heroes']
