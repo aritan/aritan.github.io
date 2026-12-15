@@ -5786,6 +5786,8 @@ function mountFaceResources() {
         const svg = item.target;
         observer.unobserve(svg);
         for (const img of svg.querySelectorAll('image[data-art]')) {
+          img.style.opacity = '0';
+          img.addEventListener('load', () => img.style.removeProperty('opacity'), { once: true });
           img.setAttribute('href', img.getAttribute('data-art'));
           img.removeAttribute('data-art');
         }
@@ -5987,7 +5989,13 @@ function picture(c, kind) {
   const length = Math.ceil(Math.max(h, w / (1 - left - right)));
   const l = x + (w - length * (1 - left - right)) / 2 - left * length;
   const top = y - ((length - h) * (focusArt[c.id] ?? 42)) / 100;
+  // 卡框素材本身带有示例图。网络图片未就绪时，只展示中性的图鉴徽记。
+  const placeholder = media[c.id].startsWith('data:') ? '' :
+    '<g clip-path="url(#' + kind + 'Portrait)">' +
+    '<rect width="512" height="672" fill="#212435"/>' +
+    '<use href="#crest" x="217" y="158" width="90" height="94" opacity=".45"/></g>';
   return (
+    placeholder +
     '<image x="' +
     l.toFixed(1) +
     '" y="' +
