@@ -8161,6 +8161,18 @@ body.p-open {
   -webkit-tap-highlight-color: transparent;
 }
 
+.p-plan{color:var(--gold)}
+.p-dialog.p-planning{max-width:min(720px,calc(100vw - 24px))}
+.p-projection{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}
+.p-projection section,.p-planning-card{background:var(--panel,#171c28);border:1px solid var(--edge,#2c3242);border-radius:12px;padding:13px}
+.p-projection h3,.p-planning-card h3{margin:0 0 8px;color:var(--text)}
+.p-projection h3 small{float:right;color:var(--dim);font-size:11px;font-weight:400}
+.p-projection b,.p-planning-card strong{display:block;color:var(--gold);font-size:18px}
+.p-projection span,.p-planning-card small{display:block;color:var(--muted);font-size:12px}
+.p-projection p,.p-planning-card p{margin:7px 0 0;font-size:13px;color:var(--muted)}
+.p-planning-card{margin-top:10px}
+@media(max-width:650px){.p-projection{grid-template-columns:1fr}.p-plan{flex:1 1 100%}}
+
 /* 训练盘：买卖保留上下方向，牌与真实的点击范围同时缩放。 */
 #practice {
   --p-shop-w: clamp(92px, calc(22vh - 57px), 164px);
@@ -14766,6 +14778,50 @@ function practiceRules(records) {
     const fixed = known(s, act);
     return { state: fixed || step(s, act, rand), chance: !fixed, act, desc: label(s, act) };
   }
+  // 把当前招募结束后的状态推进到下一回合。
+  // 这是训练模型的跨回合边界，不模拟真实对手伤害。
+  function advance(src, rand) {
+    const s = ending(src, rand);
+    const kept = s.frozen;
+    s.turn = Math.min(8, s.turn + 1);
+    s.coin = Math.min(10, s.turn + 2);
+    s.up = Math.max(0, s.up - 1);
+    s.buys = 0;
+    if (s.hero !== '雷诺·杰克逊') s.heroUsed = 0;
+    s.paidHP = 0;
+    s.discount = 0;
+    s.nextCry = 0;
+    s.roller = 2 * sum(s.board, '舞蹈王子玛克扎尔');
+    s.rollBuff = 0;
+    s.free = +(s.hero === '诺兹多姆');
+    s.picks = [];
+    s.repeat = 0;
+    s.lockPick = false;
+    s.pickTier = 0;
+    for (const x of s.hand) {
+      if (x.timer) x.timer--;
+      x.locked = false;
+    }
+    for (const x of s.board) {
+      x.used = false;
+      if (x.n === '耐心的侦查员') x.scoutLevel = (x.scoutLevel || 1) + 1;
+      if (x.n === '未来的斗士') s.nextCry += times(x);
+      if (x.n === '手风琴机器人') s.coin += times(x);
+      if (x.n === '豪壮的火炮手' && x.a >= 6 && !x.done) {
+        x.done = true;
+        s.bonusCoin = (s.bonusCoin || 0) + times(x);
+      }
+    }
+    s.coin += s.bonusCoin || 0;
+    if (kept) {
+      s.frozen = false;
+    } else {
+      deal(s, rand);
+      for (const x of s.board)
+        if (x.n === '恶意砍价者') for (const y of sample(s.shop, 2, rand)) y.cut = (y.cut || 0) + times(x);
+    }
+    return s;
+  }
   // 结算到下一场战斗为止。战斗结束以后的永久价值不计入当前评估。
   function ending(src, rand) {
     const s = copy(src),
@@ -14850,6 +14906,7 @@ function practiceRules(records) {
     step,
     resolve,
     ending,
+    advance,
     spellBonus,
     openMission,
   };
@@ -17959,6 +18016,7 @@ const practicePage = (() => {
     version = 0,
     opened = false,
     solveBase = 0,
+    planner = null,
     wide = false,
     justSolved = false;
   const icons = {
@@ -18534,6 +18592,56 @@ const practicePage = (() => {
           '</ol>'
       : '<div class="p-no-actions"><b>拖动卡牌试试</b><p>酒馆拖到手牌购买，手牌拖上场打出。横拖随从换位，拖回酒馆出售。轻点牌面可看大图。</p></div>';
   }
+  function planBest(src, allowUp = true) {
+    planner ||= practiceSolver(R, C);
+    const pack = planner.search(src, { quick: true, showRisk: false });
+    const first = pack.list?.[0] || { s: src, path: [] };
+    const candidates = [{ s: first.s, path: first.path, label: '留本操作' }];
+    const up = R.moves(src).find((a) => a.op === 'up');
+    if (allowUp && up) {
+      const raised = R.known(src, up);
+      if (raised) {
+        const after = planner.search(raised, { quick: true, showRisk: false }).list?.[0];
+        candidates.push({ s: after?.s || raised, path: [up].concat(after?.path || []), label: '升本后操作' });
+      }
+    }
+    return candidates.map((x) => ({ ...x, power: C.power(x.s).total, board: x.s.board.length }))
+      .sort((a, b) => b.power - a.power || b.s.coin - a.s.coin)[0];
+  }
+  function projection() {
+    if (state.picks.length) return toast('请先完成发现，再查看跨回合规划');
+    planner ||= practiceSolver(R, C);
+    const seed = (config.seed + state.turn * 7919 + log.length * 131) >>> 0;
+    const rows = [];
+    let cur = R.copy(state);
+    for (let i = 0; i < 3 && cur.turn <= 8; i++) {
+      const best = planBest(cur, true), p = C.power(best.s);
+      rows.push({ turn: cur.turn, power: p.total, attack: p.attack, hp: p.hp, board: best.board, coin: best.s.coin, plan: best });
+      if (cur.turn >= 8) break;
+      cur = R.advance(best.s, R.rng(seed + i * 104729));
+    }
+    const current = planBest(state, false);
+    const up = R.moves(state).find((a) => a.op === 'up');
+    let upRow = null;
+    if (up) {
+      const raised = R.known(state, up), after = raised && planBest(raised, false);
+      if (raised && after) upRow = { before: C.power(current.s).total, after: after.power, cost: state.up, level: raised.level };
+    }
+    const roll = R.moves(state).find((a) => a.op === 'roll');
+    let rollRow = null;
+    if (roll) {
+      const values = [], n = 14;
+      for (let i = 0; i < n; i++) values.push(planBest(R.step(state, roll, R.rng(seed + 31337 + i * 7919)), false).power);
+      const min = Math.min(...values), max = Math.max(...values), avg = values.reduce((a, b) => a + b, 0) / values.length;
+      rollRow = { cost: R.refreshCost(state), before: current.power, min, max, avg, gain: avg - current.power, n };
+    }
+    show('运营规划',
+      '<p class="p-intro">从当前招募状态向后推演 3 回合。升本、刷新和未来酒馆牌使用训练模型估计，不代表真实对手分布。</p>' +
+      '<div class="p-projection">' + rows.map((r) => '<section><h3>第 ' + r.turn + ' 回合 <small>' + r.coin + ' 金 · ' + r.board + ' 个随从</small></h3><b>' + r.power.toFixed(1) + ' 场面分</b><span>攻击 ' + r.attack.toFixed(1) + ' · 生命 ' + r.hp.toFixed(1) + '</span><p>建议：' + esc(r.plan.label) + '</p></section>').join('') + '</div>' +
+      (upRow ? '<div class="p-planning-card"><h3>升本收益</h3><p>本回合升到 ' + upRow.level + ' 本，升级费用 ' + upRow.cost + ' 金。</p><strong>' + upRow.before.toFixed(1) + ' → ' + upRow.after.toFixed(1) + ' 场面分</strong><small>只比较当前结束时的场面，未来牌池价值已在上方连续推演中单独体现。</small></div>' : '<div class="p-planning-card"><h3>升本收益</h3><p>当前没有合法的升本操作。</p></div>') +
+      (rollRow ? '<div class="p-planning-card"><h3>刷新收益</h3><p>抽样 ' + rollRow.n + ' 次，刷新成本 ' + rollRow.cost + ' 金。</p><strong>预计 ' + (rollRow.gain >= 0 ? '+' : '') + rollRow.gain.toFixed(1) + ' 分</strong><small>区间 ' + rollRow.min.toFixed(1) + '～' + rollRow.max.toFixed(1) + '，均值 ' + rollRow.avg.toFixed(1) + '。' + (rollRow.gain > 2 ? '当前值得考虑刷新。' : '当前更适合保留金币。') + '</small></div>' : '<div class="p-planning-card"><h3>刷新收益</h3><p>当前没有合法的刷新操作。</p></div>') +
+      '<p class="p-dimline">建议只把它当作比较工具。真实对手强度、后续发牌和战斗伤害没有纳入本次模型。</p>', 'p-planning');
+  }
   function record() {
     return (
       '<div class="p-record"><div class="p-subhead"><h3>' +
@@ -18569,6 +18677,7 @@ const practicePage = (() => {
       '</div>' +
       '<div class="p-solves">' +
       btn('solve', ico('solve') + '求解当前局面', 'p-link') +
+      btn('projection', ico('clock') + '运营规划', 'p-link p-plan', '推演未来三回合') +
       btn('history', ico('clock') + '练习记录', 'p-link') +
       '</div>'
     );
@@ -19368,6 +19477,9 @@ const practicePage = (() => {
         break;
       case 'submit':
         solve(false);
+        break;
+      case 'projection':
+        projection();
         break;
       case 'solve':
         solve(true);
